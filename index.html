@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>개인 투자관리 대시보드</title>
+  <style>
+    :root { --bg: #f6f8fa; --card: #ffffff; --text: #1f2937; --muted: #6b7280; --border: #e5e7eb; --buy: #1d4ed8; --sell: #b91c1c; --warn: #b45309; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: #111827; color: #fff; padding: 12px 16px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+    main { max-width: 1120px; margin: 16px auto; padding: 0 12px 48px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, select, button { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); font-size: 14px; }
+    button { background: #111827; color: #fff; cursor: pointer; border: none; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.danger { background: #dc2626; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge.buy { background: #dbeafe; color: var(--buy); }
+    .badge.sell { background: #fee2e2; color: var(--sell); }
+    .badge.warn { background: #fef3c7; color: var(--warn); }
+    .badge.demo { background: #ede9fe; color: #5b21b6; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .hidden { display: none; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    .table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <strong>개인 투자관리 대시보드</strong>
+    <span id="marketClock" class="muted" style="color:#d1d5db; margin-left:8px;"></span>
+  </div>
+  <div id="headerActions" class="row hidden">
+    <a href="/api/backup/export" style="color:#93c5fd; font-size:13px;">JSON 백업 다운로드</a>
+    <button class="secondary" onclick="logout()">로그아웃</button>
+  </div>
+</header>
+
+<main>
+  <section id="loginSection" class="card" style="max-width:400px; margin:48px auto;">
+    <h2>비공개 대시보드 로그인</h2>
+    <p class="muted">서버에서 인증된 사용자만 개인 종목과 거래 기록에 접근할 수 있습니다.</p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <input id="loginUser" placeholder="아이디" autocomplete="username" />
+      <input id="loginPass" type="password" placeholder="비밀번호" autocomplete="current-password" />
+      <button onclick="login()">로그인</button>
+      <div id="loginError" style="color:#dc2626; font-size:13px;"></div>
+    </div>
+  </section>
+
+  <section id="appSection" class="hidden">
+    <div id="extAlertBanner" class="card" style="background:#fffbeb; border-color:#fcd34d;">
+      <strong>알림 상태 안내:</strong> 앱 내 알림 이력 저장은 활성화되어 있습니다.
+      <span class="badge warn">외부 알림 채널 미연결</span>
+      <span class="muted">화면을 닫아도 알림을 받으려면 서버 예약 작업과 외부 채널(텔레그램/이메일 등) 연결이 필요합니다.</span>
+    </div>
+
+    <div class="card">
+      <h3>관심 종목 추가 (국내·미국)</h3>
+      <div class="row">
+        <select id="newMarket" onchange="document.getElementById('newCurrency').value = this.value==='KR'?'KRW':'USD'">
+          <option value="KR">국내 (KR)</option>
+          <option value="US">미국 (US)</option>
+        </select>
+        <input id="newSymbol" placeholder="종목코드 (예: 005930, AAPL)" />
+        <input id="newName" placeholder="종목명" />
+        <input id="newBase" type="number" step="any" placeholder="내가 정한 기준가격" />
+        <select id="newCurrency"><option value="KRW">KRW</option><option value="USD">USD</option></select>
+        <input id="newMemo" placeholder="메모" />
+        <button onclick="addItem()">종목 추가</button>
+      </div>
+    </div>
+
+    <div id="watchlistContainer"></div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>실제 매수·매도 기록 (수동 입력)</h3>
+        <p class="muted">알림 발생은 자동 체결로 기록되지 않습니다. 실제 거래만 직접 입력하세요.</p>
+        <div class="row" style="margin-bottom:10px;">
+          <select id="tradeItem"></select>
+          <select id="tradeSide"><option value="BUY">매수</option><option value="SELL">매도</option></select>
+          <input id="tradeDate" type="date" />
+          <input id="tradePrice" type="number" step="any" placeholder="체결가" style="width:100px;" />
+          <input id="tradeQty" type="number" step="any" placeholder="수량" style="width:80px;" />
+          <input id="tradeMemo" placeholder="메모" />
+          <button onclick="addTrade()">기록 저장</button>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>날짜</th><th>종목</th><th>구분</th><th>가격</th><th>수량</th></tr></thead><tbody id="tradeBody"></tbody></table></div>
+      </div>
+
+      <div class="card">
+        <h3>조건 충족 알림 이력</h3>
+        <div class="table-wrap"><table><thead><tr><th>기준일</th><th>종목</th><th>내용</th><th>채널</th></tr></thead><tbody id="alertBody"></tbody></table></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>종목별 뉴스·공시 정리</h3>
+      <div class="row" style="margin-bottom:10px;">
+        <select id="newsItem"></select>
+        <select id="newsCat"><option value="DISCLOSURE">공시</option><option value="NEWS">뉴스</option></select>
+        <input id="newsDate" type="date" />
+        <input id="newsSource" placeholder="출처 (예: DART, SEC)" style="width:130px;" />
+        <input id="newsTitle" placeholder="제목" style="flex:1;" />
+        <input id="newsUrl" placeholder="https://..." style="flex:1;" />
+        <button onclick="addNews()">추가</button>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>날짜</th><th>종목</th><th>구분</th><th>제목/링크</th><th>출처</th></tr></thead><tbody id="newsBody"></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<script>
+let csrfToken = "";
+
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (csrfToken && options.method && options.method !== "GET") {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
+  const res = await fetch(path, { ...options, headers });
+  if (res.status === 401) { showLogin(); throw new Error("인증 필요"); }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "요청 실패" }));
+    alert(err.detail || "오류가 발생했습니다.");
+    throw new Error(err.detail);
+  }
+  return res.json();
+}
+
+function showLogin() {
+  document.getElementById("loginSection").classList.remove("hidden");
+  document.getElementById("appSection").classList.add("hidden");
+  document.getElementById("headerActions").classList.add("hidden");
+}
+
+function showApp() {
+  document.getElementById("loginSection").classList.add("hidden");
+  document.getElementById("appSection").classList.remove("hidden");
+  document.getElementById("headerActions").classList.remove("hidden");
+}
+
+async function init() {
+  try {
+    const me = await api("/api/auth/me");
+    csrfToken = me.csrf_token;
+    document.getElementById("marketClock").textContent =
+      `KR ${me.market_status.kr_time} | US ${me.market_status.us_time} (${me.market_status.us_dst_active ? "서머타임 적용" : "표준시"})`;
+    showApp();
+    await loadAll();
+  } catch { showLogin(); }
+}
+
+async function login() {
+  document.getElementById("loginError").textContent = "";
+  const res = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: document.getElementById("loginUser").value,
+      password: document.getElementById("loginPass").value,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "로그인 실패" }));
+    document.getElementById("loginError").textContent = err.detail;
+    return;
+  }
+  await init();
+}
+
+async function logout() {
+  await api("/api/auth/logout", { method: "POST" });
+  csrfToken = "";
+  showLogin();
+}
+
+async function loadAll() {
+  const [wl, tr, al, nw] = await Promise.all([
+    api("/api/watchlist"), api("/api/trades"), api("/api/alerts"), api("/api/news")
+  ]);
+  renderWatchlist(wl.items);
+  populateItemSelects(wl.items);
+  document.getElementById("tradeBody").innerHTML = tr.trades.map(t =>
+    `<tr><td>${t.trade_date}</td><td>${t.name}</td><td><span class="badge ${t.side==='BUY'?'buy':'sell'}">${t.side==='BUY'?'매수':'매도'}</span></td><td>${t.price.toLocaleString()}</td><td>${t.quantity}</td></tr>`
+  ).join("");
+  document.getElementById("alertBody").innerHTML = al.alerts.map(a =>
+    `<tr><td>${a.trade_date}</td><td>${a.name}</td><td>${a.message}</td><td><span class="badge warn">앱 내 기록</span></td></tr>`
+  ).join("");
+  document.getElementById("newsBody").innerHTML = nw.news.map(n =>
+    `<tr><td>${n.published_date}</td><td>${n.name}</td><td>${n.category==='DISCLOSURE'?'공시':'뉴스'}</td><td><a href="${n.url}" target="_blank" rel="noopener">${n.title}</a></td><td>${n.source_name}</td></tr>`
+  ).join("");
+}
+
+function populateItemSelects(items) {
+  const opts = items.map(i => `<option value="${i.id}">${i.name} (${i.symbol})</option>`).join("");
+  document.getElementById("tradeItem").innerHTML = opts;
+  document.getElementById("newsItem").innerHTML = opts;
+}
+
+function renderWatchlist(items) {
+  const container = document.getElementById("watchlistContainer");
+  if (!items.length) {
+    container.innerHTML = `<div class="card muted">등록된 관심 종목이 없습니다. 위에서 직접 종목과 기준가격을 추가하세요.</div>`;
+    return;
+  }
+  container.innerHTML = items.map(it => {
+    const q = it.latest_quote;
+    let quoteHtml = `<span class="muted">아직 시세 조회 전</span>`;
+    if (q) {
+      if (q.status === "OK") {
+        quoteHtml = `<strong>${q.price.toLocaleString()} ${it.currency}</strong> (기준가 대비 ${it.change_pct_from_base > 0 ? '+' : ''}${it.change_pct_from_base}%) `
+          + `<span class="muted">기준일: ${q.trade_date} | 조회: ${q.fetched_at.slice(0,16).replace('T',' ')} UTC | 출처: ${q.source} ${q.is_delayed?'(지연/종가)':''}</span>`;
+        if (q.is_unofficial) quoteHtml += ` <span class="badge warn">비공식</span>`;
+        if (!q.is_eod_final) quoteHtml += ` <span class="badge warn">장중 미완성(알림 보류)</span>`;
+        if (q.split_warning) quoteHtml += ` <span class="badge sell">액면분할/급변 경고: 기준가 재확인 필요</span>`;
+      } else {
+        quoteHtml = `<span class="badge sell">시세 조회 실패/만료 (${q.status})</span> <span class="muted">${q.error_message || '신규 알림 보류됨'}</span>`;
+      }
+    }
+    const stepsHtml = it.steps.map(s => `
+      <tr>
+        <td><span class="badge ${s.side==='BUY'?'buy':'sell'}">${s.side==='BUY'?'분할매수':'분할매도'}</span></td>
+        <td>${s.mode==='PERCENT' ? s.value + '%' : s.value.toLocaleString()} → <strong>${s.target_price.toLocaleString()}</strong></td>
+        <td>${s.diff_pct_from_current !== null ? s.diff_pct_from_current + '%' : '-'}</td>
+        <td>${s.is_reached ? '<span class="badge warn">도달</span>' : '대기'} / ${s.is_active ? '감시중' : '알림완료(비활성)'}</td>
+        <td>${s.memo || ''}</td>
+        <td>
+          ${!s.is_active ? `<button class="secondary" onclick="reactivateStep(${s.id})">재알림 활성화</button>` : ''}
+          <button class="danger" onclick="deleteStep(${s.id})">삭제</button>
+        </td>
+      </tr>
+    `).join("");
+
+    return `
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <strong>${it.name}</strong> (${it.market}:${it.symbol})
+            ${it.is_demo ? '<span class="badge demo">데모 데이터 (실제 시세 아님)</span>' : ''}
+            | 기준가: <strong>${it.base_price.toLocaleString()} ${it.currency}</strong>
+          </div>
+          <div class="row">
+            <button onclick="refreshQuote(${it.id})">시세 확인</button>
+            <button class="danger" onclick="deleteItem(${it.id})">종목 삭제</button>
+          </div>
+        </div>
+        <div style="margin:8px 0;">${quoteHtml}</div>
+        <div class="table-wrap">
+          <table><thead><tr><th>구분</th><th>설정 → 목표가</th><th>현재가 대비 차이</th><th>상태</th><th>메모</th><th>관리</th></tr></thead>
+          <tbody>${stepsHtml || '<tr><td colspan="6" class="muted">설정된 분할 단계가 없습니다.</td></tr>'}</tbody></table>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <select id="side_${it.id}"><option value="BUY">분할매수</option><option value="SELL">분할매도</option></select>
+          <select id="mode_${it.id}"><option value="PERCENT">기준가 대비 %</option><option value="ABSOLUTE">절대가격</option></select>
+          <input id="val_${it.id}" type="number" step="any" placeholder="예: -10 또는 65000" style="width:150px;" />
+          <input id="memo_${it.id}" placeholder="단계 메모 (수량/금액 등)" />
+          <button class="secondary" onclick="addStep(${it.id})">단계 추가</button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+async function addItem() {
+  await api("/api/watchlist", {
+    method: "POST",
+    body: JSON.stringify({
+      market: document.getElementById("newMarket").value,
+      symbol: document.getElementById("newSymbol").value,
+      name: document.getElementById("newName").value,
+      base_price: parseFloat(document.getElementById("newBase").value),
+      currency: document.getElementById("newCurrency").value,
+      memo: document.getElementById("newMemo").value,
+    }),
+  });
+  await loadAll();
+}
+async function deleteItem(id) { if (confirm("종목을 삭제할까요?")) { await api(`/api/watchlist/${id}`, { method: "DELETE" }); await loadAll(); } }
+async function addStep(id) {
+  await api(`/api/watchlist/${id}/steps`, {
+    method: "POST",
+    body: JSON.stringify({
+      side: document.getElementById(`side_${id}`).value,
+      mode: document.getElementById(`mode_${id}`).value,
+      value: parseFloat(document.getElementById(`val_${id}`).value),
+      memo: document.getElementById(`memo_${id}`).value,
+    }),
+  });
+  await loadAll();
+}
+async function reactivateStep(id) { await api(`/api/steps/${id}/reactivate`, { method: "POST" }); await loadAll(); }
+async function deleteStep(id) { await api(`/api/steps/${id}`, { method: "DELETE" }); await loadAll(); }
+async function refreshQuote(id) { await api(`/api/watchlist/${id}/refresh-quote`, { method: "POST" }); await loadAll(); }
+async function addTrade() {
+  await api("/api/trades", {
+    method: "POST",
+    body: JSON.stringify({
+      item_id: parseInt(document.getElementById("tradeItem").value),
+      side: document.getElementById("tradeSide").value,
+      trade_date: document.getElementById("tradeDate").value,
+      price: parseFloat(document.getElementById("tradePrice").value),
+      quantity: parseFloat(document.getElementById("tradeQty").value),
+      memo: document.getElementById("tradeMemo").value,
+    }),
+  });
+  await loadAll();
+}
+async function addNews() {
+  await api("/api/news", {
+    method: "POST",
+    body: JSON.stringify({
+      item_id: parseInt(document.getElementById("newsItem").value),
+      category: document.getElementById("newsCat").value,
+      published_date: document.getElementById("newsDate").value,
+      source_name: document.getElementById("newsSource").value,
+      title: document.getElementById("newsTitle").value,
+      url: document.getElementById("newsUrl").value,
+    }),
+  });
+  await loadAll();
+}
+
+init();
+</script>
+</body>
+</html>
