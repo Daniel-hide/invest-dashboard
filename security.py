@@ -77,6 +77,14 @@ def delete_session(token: str) -> None:
 
 
 def get_current_session(request: Request) -> dict:
+    gateway_token = os.getenv("INVEST_OFFICE_TOKEN", "")
+    if request.headers.get("authorization", "").startswith("Bearer "):
+        supplied = request.headers["authorization"].encode()
+        if len(gateway_token) >= 32 and hmac.compare_digest(
+            supplied, ("Bearer " + gateway_token).encode()
+        ):
+            return {"username": "office-owner", "office_gateway": True, "csrf_token": ""}
+        raise HTTPException(status_code=401, detail="인증이 필요합니다.")
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="로그인이 필요합니다.")
@@ -94,6 +102,11 @@ def get_current_session(request: Request) -> dict:
 
 
 def verify_csrf(request: Request, session: dict = Depends(get_current_session)) -> dict:
+    if session.get("office_gateway"):
+        # Office checks browser origin and CSRF before forwarding a write.
+        if request.url.path == "/api/auth/logout":
+            raise HTTPException(status_code=403, detail="사무실에서 로그아웃하세요.")
+        return session
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         header_token = request.headers.get("X-CSRF-Token", "")
         if not header_token or not hmac.compare_digest(header_token, session["csrf_token"]):

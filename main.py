@@ -1,3 +1,4 @@
+import hmac
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -107,6 +108,26 @@ class NewsCreate(BaseModel):
 @app.get("/")
 def serve_ui():
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/internal/invest-summary", include_in_schema=False)
+def office_summary(request: Request):
+    headers = {"Cache-Control": "no-store, private"}
+    token = os.getenv("INVEST_INTERNAL_TOKEN", "")
+    if len(token) < 32:
+        return Response(status_code=404, headers=headers)
+    expected = ("Bearer " + token).encode()
+    supplied = request.headers.get("authorization", "").encode()
+    if not hmac.compare_digest(supplied, expected):
+        return Response(status_code=401, headers=headers)
+    with get_conn() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM watchlist_items WHERE is_demo = 0"
+        ).fetchone()[0]
+    return JSONResponse(
+        {"checked_at": datetime.now(timezone.utc).isoformat(), "watchlist_count": count},
+        headers=headers,
+    )
 
 
 @app.post("/api/auth/login")

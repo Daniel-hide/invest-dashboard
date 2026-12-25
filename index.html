@@ -37,7 +37,7 @@
   </div>
   <div id="headerActions" class="row hidden">
     <a href="/api/backup/export" style="color:#93c5fd; font-size:13px;">JSON 백업 다운로드</a>
-    <button class="secondary" onclick="logout()">로그아웃</button>
+    <button class="secondary" data-action="logout" data-id="">로그아웃</button>
   </div>
 </header>
 
@@ -48,7 +48,7 @@
     <div style="display:flex; flex-direction:column; gap:10px;">
       <input id="loginUser" placeholder="아이디" autocomplete="username" />
       <input id="loginPass" type="password" placeholder="비밀번호" autocomplete="current-password" />
-      <button onclick="login()">로그인</button>
+      <button data-action="login" data-id="">로그인</button>
       <div id="loginError" style="color:#dc2626; font-size:13px;"></div>
     </div>
   </section>
@@ -72,7 +72,7 @@
         <input id="newBase" type="number" step="any" placeholder="내가 정한 기준가격" />
         <select id="newCurrency"><option value="KRW">KRW</option><option value="USD">USD</option></select>
         <input id="newMemo" placeholder="메모" />
-        <button onclick="addItem()">종목 추가</button>
+        <button data-action="addItem" data-id="">종목 추가</button>
       </div>
     </div>
 
@@ -89,7 +89,7 @@
           <input id="tradePrice" type="number" step="any" placeholder="체결가" style="width:100px;" />
           <input id="tradeQty" type="number" step="any" placeholder="수량" style="width:80px;" />
           <input id="tradeMemo" placeholder="메모" />
-          <button onclick="addTrade()">기록 저장</button>
+          <button data-action="addTrade" data-id="">기록 저장</button>
         </div>
         <div class="table-wrap"><table><thead><tr><th>날짜</th><th>종목</th><th>구분</th><th>가격</th><th>수량</th></tr></thead><tbody id="tradeBody"></tbody></table></div>
       </div>
@@ -109,22 +109,50 @@
         <input id="newsSource" placeholder="출처 (예: DART, SEC)" style="width:130px;" />
         <input id="newsTitle" placeholder="제목" style="flex:1;" />
         <input id="newsUrl" placeholder="https://..." style="flex:1;" />
-        <button onclick="addNews()">추가</button>
+        <button data-action="addNews" data-id="">추가</button>
       </div>
       <div class="table-wrap"><table><thead><tr><th>날짜</th><th>종목</th><th>구분</th><th>제목/링크</th><th>출처</th></tr></thead><tbody id="newsBody"></tbody></table></div>
     </div>
   </section>
 </main>
 
-<script>
+<script nonce="OFFICE_INVEST_NONCE">
+const inOffice = location.pathname.startsWith("/invest/");
 let csrfToken = "";
+
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+function safeLink(raw) {
+  try {
+    const link = new URL(raw);
+    return ["http:", "https:"].includes(link.protocol) ? escapeHtml(link.href) : "#";
+  } catch { return "#"; }
+}
+
+const actions = {addItem, deleteItem, addStep, reactivateStep, deleteStep, refreshQuote,
+  addTrade, addNews, login, logout, editItem};
+document.addEventListener("click", event => {
+  const button = event.target.closest("button[data-action]");
+  if (!button || !Object.hasOwn(actions, button.dataset.action)) return;
+  const id = button.dataset.id ? Number(button.dataset.id) : undefined;
+  if (id !== undefined && (!Number.isSafeInteger(id) || id < 1)) return;
+  button.disabled = true;
+  Promise.resolve().then(() => actions[button.dataset.action](id)).catch(() => {})
+    .finally(() => { button.disabled = false; });
+});
+if (inOffice) {
+  document.querySelector("#loginSection").remove();
+  document.querySelector('a[href="/api/backup/export"]').href = "/invest/api/backup/export";
+  document.querySelector("#headerActions").insertAdjacentHTML("afterbegin",
+    '<a href="/">사무실 중앙관리</a>');
+}
 
 async function api(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (csrfToken && options.method && options.method !== "GET") {
     headers["X-CSRF-Token"] = csrfToken;
   }
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(inOffice ? "/invest" + path : path, { ...options, headers });
   if (res.status === 401) { showLogin(); throw new Error("인증 필요"); }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "요청 실패" }));
@@ -135,6 +163,7 @@ async function api(path, options = {}) {
 }
 
 function showLogin() {
+  if (inOffice) { location.replace("/"); return; }
   document.getElementById("loginSection").classList.remove("hidden");
   document.getElementById("appSection").classList.add("hidden");
   document.getElementById("headerActions").classList.add("hidden");
@@ -154,7 +183,7 @@ async function init() {
       `KR ${me.market_status.kr_time} | US ${me.market_status.us_time} (${me.market_status.us_dst_active ? "서머타임 적용" : "표준시"})`;
     showApp();
     await loadAll();
-  } catch { showLogin(); }
+  } catch { if (!inOffice) showLogin(); else document.getElementById("marketClock").textContent = "투자 관리 조회 실패"; }
 }
 
 async function login() {
@@ -176,6 +205,13 @@ async function login() {
 }
 
 async function logout() {
+  if (inOffice) {
+    const result = await fetch("/api/logout", {method:"POST", headers:{
+      "Content-Type":"application/json","X-CSRF-Token":csrfToken
+    },body:"{}"});
+    if (result.ok) location.replace("/");
+    return;
+  }
   await api("/api/auth/logout", { method: "POST" });
   csrfToken = "";
   showLogin();
@@ -188,23 +224,37 @@ async function loadAll() {
   renderWatchlist(wl.items);
   populateItemSelects(wl.items);
   document.getElementById("tradeBody").innerHTML = tr.trades.map(t =>
-    `<tr><td>${t.trade_date}</td><td>${t.name}</td><td><span class="badge ${t.side==='BUY'?'buy':'sell'}">${t.side==='BUY'?'매수':'매도'}</span></td><td>${t.price.toLocaleString()}</td><td>${t.quantity}</td></tr>`
+    `<tr><td>${escapeHtml(t.trade_date)}</td><td>${escapeHtml(t.name)}</td><td><span class="badge ${t.side==='BUY'?'buy':'sell'}">${t.side==='BUY'?'매수':'매도'}</span></td><td>${t.price.toLocaleString()}</td><td>${t.quantity}</td></tr>`
   ).join("");
   document.getElementById("alertBody").innerHTML = al.alerts.map(a =>
-    `<tr><td>${a.trade_date}</td><td>${a.name}</td><td>${a.message}</td><td><span class="badge warn">앱 내 기록</span></td></tr>`
+    `<tr><td>${escapeHtml(a.trade_date)}</td><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.message)}</td><td><span class="badge warn">앱 내 기록</span></td></tr>`
   ).join("");
   document.getElementById("newsBody").innerHTML = nw.news.map(n =>
-    `<tr><td>${n.published_date}</td><td>${n.name}</td><td>${n.category==='DISCLOSURE'?'공시':'뉴스'}</td><td><a href="${n.url}" target="_blank" rel="noopener">${n.title}</a></td><td>${n.source_name}</td></tr>`
+    `<tr><td>${escapeHtml(n.published_date)}</td><td>${escapeHtml(n.name)}</td><td>${n.category==='DISCLOSURE'?'공시':'뉴스'}</td><td><a href="${safeLink(n.url)}" target="_blank" rel="noopener">${escapeHtml(n.title)}</a></td><td>${escapeHtml(n.source_name)}</td></tr>`
   ).join("");
 }
 
 function populateItemSelects(items) {
-  const opts = items.map(i => `<option value="${i.id}">${i.name} (${i.symbol})</option>`).join("");
+  const opts = items.map(i => `<option value="${i.id}">${escapeHtml(i.name)} (${escapeHtml(i.symbol)})</option>`).join("");
   document.getElementById("tradeItem").innerHTML = opts;
   document.getElementById("newsItem").innerHTML = opts;
 }
 
+let currentItems = new Map();
+async function editItem(id) {
+  const item = currentItems.get(id);
+  if (!item) return;
+  const value = prompt("새 기준가 (" + item.currency + ")", item.base_price);
+  if (value === null) return;
+  const base = Number(value);
+  if (!Number.isFinite(base) || base <= 0) { alert("0보다 큰 기준가를 입력하세요."); return; }
+  await api(`/api/watchlist/${id}`, {method:"PUT",body:JSON.stringify({
+    name:item.name,base_price:base,memo:item.memo ?? ""
+  })});
+  await loadAll();
+}
 function renderWatchlist(items) {
+  currentItems = new Map(items.map(item => [item.id, item]));
   const container = document.getElementById("watchlistContainer");
   if (!items.length) {
     container.innerHTML = `<div class="card muted">등록된 관심 종목이 없습니다. 위에서 직접 종목과 기준가격을 추가하세요.</div>`;
@@ -215,13 +265,13 @@ function renderWatchlist(items) {
     let quoteHtml = `<span class="muted">아직 시세 조회 전</span>`;
     if (q) {
       if (q.status === "OK") {
-        quoteHtml = `<strong>${q.price.toLocaleString()} ${it.currency}</strong> (기준가 대비 ${it.change_pct_from_base > 0 ? '+' : ''}${it.change_pct_from_base}%) `
-          + `<span class="muted">기준일: ${q.trade_date} | 조회: ${q.fetched_at.slice(0,16).replace('T',' ')} UTC | 출처: ${q.source} ${q.is_delayed?'(지연/종가)':''}</span>`;
+        quoteHtml = `<strong>${q.price.toLocaleString()} ${escapeHtml(it.currency)}</strong> (기준가 대비 ${it.change_pct_from_base > 0 ? '+' : ''}${it.change_pct_from_base}%) `
+          + `<span class="muted">기준일: ${escapeHtml(q.trade_date)} | 조회: ${q.fetched_at.slice(0,16).replace('T',' ')} UTC | 출처: ${escapeHtml(q.source)} ${q.is_delayed?'(지연/종가)':''}</span>`;
         if (q.is_unofficial) quoteHtml += ` <span class="badge warn">비공식</span>`;
         if (!q.is_eod_final) quoteHtml += ` <span class="badge warn">장중 미완성(알림 보류)</span>`;
         if (q.split_warning) quoteHtml += ` <span class="badge sell">액면분할/급변 경고: 기준가 재확인 필요</span>`;
       } else {
-        quoteHtml = `<span class="badge sell">시세 조회 실패/만료 (${q.status})</span> <span class="muted">${q.error_message || '신규 알림 보류됨'}</span>`;
+        quoteHtml = `<span class="badge sell">시세 조회 실패/만료 (${escapeHtml(q.status)})</span> <span class="muted">${escapeHtml(q.error_message || '신규 알림 보류됨')}</span>`;
       }
     }
     const stepsHtml = it.steps.map(s => `
@@ -230,10 +280,10 @@ function renderWatchlist(items) {
         <td>${s.mode==='PERCENT' ? s.value + '%' : s.value.toLocaleString()} → <strong>${s.target_price.toLocaleString()}</strong></td>
         <td>${s.diff_pct_from_current !== null ? s.diff_pct_from_current + '%' : '-'}</td>
         <td>${s.is_reached ? '<span class="badge warn">도달</span>' : '대기'} / ${s.is_active ? '감시중' : '알림완료(비활성)'}</td>
-        <td>${s.memo || ''}</td>
+        <td>${escapeHtml(s.memo || '')}</td>
         <td>
-          ${!s.is_active ? `<button class="secondary" onclick="reactivateStep(${s.id})">재알림 활성화</button>` : ''}
-          <button class="danger" onclick="deleteStep(${s.id})">삭제</button>
+          ${!s.is_active ? `<button class="secondary" data-action="reactivateStep" data-id="${s.id}">재알림 활성화</button>` : ''}
+          <button class="danger" data-action="deleteStep" data-id="${s.id}">삭제</button>
         </td>
       </tr>
     `).join("");
@@ -242,13 +292,14 @@ function renderWatchlist(items) {
       <div class="card">
         <div class="row" style="justify-content:space-between;">
           <div>
-            <strong>${it.name}</strong> (${it.market}:${it.symbol})
+            <strong>${escapeHtml(it.name)}</strong> (${escapeHtml(it.market)}:${escapeHtml(it.symbol)})
             ${it.is_demo ? '<span class="badge demo">데모 데이터 (실제 시세 아님)</span>' : ''}
-            | 기준가: <strong>${it.base_price.toLocaleString()} ${it.currency}</strong>
+            | 기준가: <strong>${it.base_price.toLocaleString()} ${escapeHtml(it.currency)}</strong>
           </div>
           <div class="row">
-            <button onclick="refreshQuote(${it.id})">시세 확인</button>
-            <button class="danger" onclick="deleteItem(${it.id})">종목 삭제</button>
+            <button class="secondary" data-action="editItem" data-id="${it.id}">기준가 수정</button>
+            <button data-action="refreshQuote" data-id="${it.id}">시세 확인</button>
+            <button class="danger" data-action="deleteItem" data-id="${it.id}">종목 삭제</button>
           </div>
         </div>
         <div style="margin:8px 0;">${quoteHtml}</div>
@@ -261,7 +312,7 @@ function renderWatchlist(items) {
           <select id="mode_${it.id}"><option value="PERCENT">기준가 대비 %</option><option value="ABSOLUTE">절대가격</option></select>
           <input id="val_${it.id}" type="number" step="any" placeholder="예: -10 또는 65000" style="width:150px;" />
           <input id="memo_${it.id}" placeholder="단계 메모 (수량/금액 등)" />
-          <button class="secondary" onclick="addStep(${it.id})">단계 추가</button>
+          <button class="secondary" data-action="addStep" data-id="${it.id}">단계 추가</button>
         </div>
       </div>`;
   }).join("");

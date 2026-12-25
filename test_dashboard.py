@@ -42,6 +42,31 @@ def test_1_auth_protection_and_csrf(client):
 def test_2_base_price_and_percent_calculation():
     assert compute_target_price(100.0, "PERCENT", -10) == 90.0
     assert compute_target_price(100.0, "PERCENT", 15) == 115.0
+
+
+def test_office_summary_is_read_only_and_aggregate_only(client, monkeypatch):
+    c, _ = client
+    path = "/internal/invest-summary"
+    monkeypatch.delenv("INVEST_INTERNAL_TOKEN", raising=False)
+    assert c.get(path).status_code == 404
+    import secrets
+    token = secrets.token_urlsafe(32)
+    monkeypatch.setenv("INVEST_INTERNAL_TOKEN", token)
+    assert c.get(path).status_code == 401
+    assert c.get(path, headers={"Authorization": "Bearer incorrect"}).status_code == 401
+    bearer = {"Authorization": "Bearer " + token}
+    assert c.get(path, headers=bearer).json()["watchlist_count"] == 0
+    headers = _login(c)
+    for symbol, demo in (("AAPL", False), ("MSFT", True)):
+        assert c.post("/api/watchlist", headers=headers, json={
+            "market": "US", "symbol": symbol, "name": symbol,
+            "base_price": 100, "currency": "USD", "is_demo": demo,
+        }).status_code == 201
+    result = c.get(path, headers=bearer)
+    assert result.headers["cache-control"] == "no-store, private"
+    assert result.json().keys() == {"checked_at", "watchlist_count"}
+    assert result.json()["watchlist_count"] == 1
+    assert c.post(path, headers=bearer).status_code == 405
     assert compute_target_price(100.0, "ABSOLUTE", 82.5) == 82.5
 
 

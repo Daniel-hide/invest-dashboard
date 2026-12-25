@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 DEFAULT_DB_PATH = os.getenv("DB_PATH", "./data/invest.db")
@@ -13,7 +13,7 @@ def get_db_path() -> str:
 def init_db(db_path: str | None = None) -> None:
     path = Path(db_path or get_db_path())
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.executescript(
             """

@@ -32,15 +32,12 @@ uvicorn app.main:app --reload --port 8000
 pytest -v
 ```
 
-## 3. 기존 office-view 로그인 버튼 연결
+## 3. 사무실 로그인에서 투자 관리 열기
 
-서버를 HTTPS 도메인(예: `https://invest.yourdomain.com/`)에 배포한 뒤,
-공개 저장소 `Daniel-hide/office-view`의 `index.html` 42번째 줄을 아래와 같이 수정합니다.
+Railway에서는 이 서비스를 내부망에 두고 별도 볼륨을 `/data`에 연결합니다.
+사무실의 `/invest/`가 현재 사무실 세션을 확인하고 기존 투자 화면을 엽니다.
+사무실 서버는 쓰기 요청의 출처와 CSRF 토큰을 검사한 뒤 내부망 요청을 보냅니다.
 
-```html
-<!-- 변경 전 -->
-<a id="login-dashboard" href="https://github.com/Daniel-hide/dan-agent-office/blob/main/DASHBOARD.md" rel="noopener noreferrer">로그인 · 대시보드</a>
-
-<!-- 변경 후 -->
-<a id="login-dashboard" href="https://invest.yourdomain.com/" rel="noopener noreferrer">로그인 · 대시보드</a>
-```
+`INVEST_INTERNAL_TOKEN`은 집계 전용이며, `INVEST_OFFICE_TOKEN`은 사무실이
+투자 관리 API를 호출할 때 사용합니다. 두 값은 Railway 변수에 서로 다른 무작위
+문자열로 저장하고 사무실 서비스에서 변수 참조로 연결합니다.
