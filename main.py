@@ -7,7 +7,7 @@ from typing import Literal
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -15,6 +15,7 @@ from app.database import get_conn, init_db
 from app.engine import build_item_summary, evaluate_item_steps
 from app.market_calendar import is_dst_active_us, market_now
 from app.providers import fetch_quote
+from app.symbols import search_kr_listings
 from app.security import (
     SESSION_COOKIE_NAME,
     authenticate_credentials,
@@ -173,6 +174,16 @@ def auth_me(session: dict = Depends(get_current_session)):
             "note": "현재 앱 내 알림 이력 저장만 활성화되어 있습니다. 외부 발송 채널은 미연결 상태입니다.",
         },
     }
+
+
+@app.get("/api/symbols/search")
+async def search_symbols(q: str = Query(min_length=1, max_length=40),
+                         session: dict = Depends(get_current_session)):
+    try:
+        result = await search_kr_listings(q)
+        return JSONResponse(result, headers={"Cache-Control": "no-store, private"})
+    except LookupError:
+        raise HTTPException(status_code=503, detail="KRX 종목 목록을 조회할 수 없습니다.")
 
 
 @app.get("/api/watchlist")

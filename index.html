@@ -63,12 +63,12 @@
     <div class="card">
       <h3>관심 종목 추가 (국내·미국)</h3>
       <div class="row">
-        <select id="newMarket" onchange="document.getElementById('newCurrency').value = this.value==='KR'?'KRW':'USD'">
+        <select id="newMarket" aria-label="시장">
           <option value="KR">국내 (KR)</option>
           <option value="US">미국 (US)</option>
         </select>
-        <input id="newSymbol" placeholder="종목코드 (예: 005930, AAPL)" />
-        <input id="newName" placeholder="종목명" />
+        <input id="newSymbol" aria-label="종목코드" placeholder="종목코드 (예: 005930, AAPL)" />
+        <input id="newName" aria-label="종목명" placeholder="종목명 (예: 삼)" autocomplete="off" maxlength="100" aria-controls="symbolMatches" />
         <input id="newBase" type="number" step="any" placeholder="내가 정한 기준가격" />
         <select id="newCurrency"><option value="KRW">KRW</option><option value="USD">USD</option></select>
         <input id="newMemo" placeholder="메모" />
@@ -241,6 +241,72 @@ function populateItemSelects(items) {
 }
 
 let currentItems = new Map();
+const nameInput = document.getElementById("newName");
+const marketInput = document.getElementById("newMarket");
+const searchPanel = document.createElement("div");
+searchPanel.innerHTML = '<p id="symbolStatus" class="muted" role="status"></p><div id="symbolMatches" class="row" aria-label="종목 검색 결과"></div>';
+nameInput.closest(".row").after(searchPanel);
+const symbolMatches = document.getElementById("symbolMatches");
+const symbolStatus = document.getElementById("symbolStatus");
+const filterInput = document.createElement("input");
+filterInput.type = "search";
+filterInput.placeholder = "등록 종목 필터";
+filterInput.setAttribute("aria-label", "등록 종목 필터");
+document.getElementById("watchlistContainer").before(filterInput);
+filterInput.addEventListener("input", () => renderWatchlist([...currentItems.values()]));
+let searchTimer, searchRequest;
+
+function searchSymbols() {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+  symbolMatches.replaceChildren();
+  symbolStatus.textContent = "";
+  const query = nameInput.value.trim();
+  if (marketInput.value !== "KR" || !query) return;
+  const request = new AbortController();
+  searchRequest = request;
+  symbolStatus.textContent = "KRX 종목 검색 중…";
+  searchTimer = setTimeout(async () => {
+    try {
+      const prefix = inOffice ? "/invest" : "";
+      const response = await fetch(prefix + "/api/symbols/search?q=" + encodeURIComponent(query.slice(0,40)),
+        {signal:request.signal, cache:"no-store"});
+      if (response.status === 401) return showLogin();
+      if (!response.ok) throw new Error("Search unavailable");
+      const result = await response.json();
+      if (request.signal.aborted) return;
+      symbolStatus.textContent = result.items.length
+        ? "KRX KIND · 결과를 선택하면 종목코드가 채워집니다." + (result.stale ? " (최근 저장 목록)" : "")
+        : "검색 결과가 없습니다. 종목명과 코드를 직접 입력할 수 있습니다.";
+      for (const item of result.items) {
+        const button = document.createElement("button");
+        button.className = "secondary";
+        button.type = "button";
+        button.textContent = item.name + " · " + item.symbol + " · " + item.exchange;
+        button.addEventListener("click", () => {
+          nameInput.value = item.name;
+          document.getElementById("newSymbol").value = item.symbol;
+          document.getElementById("newCurrency").value = "KRW";
+          symbolMatches.replaceChildren();
+          symbolStatus.textContent = item.name + " 선택됨";
+          document.getElementById("newBase").focus();
+        });
+        symbolMatches.append(button);
+      }
+    } catch {
+      if (!request.signal.aborted) {
+        symbolStatus.textContent = "KRX 종목을 조회할 수 없습니다. 이름과 코드는 직접 입력할 수 있습니다.";
+      }
+    }
+  }, 220);
+}
+nameInput.addEventListener("input", event => { if (!event.isComposing) searchSymbols(); });
+nameInput.addEventListener("compositionend", searchSymbols);
+marketInput.addEventListener("change", () => {
+  document.getElementById("newCurrency").value = marketInput.value === "KR" ? "KRW" : "USD";
+  searchSymbols();
+});
+
 async function editItem(id) {
   const item = currentItems.get(id);
   if (!item) return;
@@ -256,8 +322,12 @@ async function editItem(id) {
 function renderWatchlist(items) {
   currentItems = new Map(items.map(item => [item.id, item]));
   const container = document.getElementById("watchlistContainer");
+  const filter = filterInput.value.trim().toLocaleLowerCase();
+  if (filter) items = items.filter(item =>
+    item.name.toLocaleLowerCase().includes(filter) || item.symbol.toLocaleLowerCase().includes(filter));
   if (!items.length) {
-    container.innerHTML = `<div class="card muted">등록된 관심 종목이 없습니다. 위에서 직접 종목과 기준가격을 추가하세요.</div>`;
+    container.textContent = filter ? "필터에 맞는 등록 종목이 없습니다."
+      : "등록된 관심 종목이 없습니다. 위에서 종목과 기준가격을 추가하세요.";
     return;
   }
   container.innerHTML = items.map(it => {
